@@ -1,0 +1,5 @@
+Electricity Bill
+Amount: 312.40 NIS
+Due date: tomorrow
+Status: unpaid
+The user should review and pay this bill before it becomes overdue.

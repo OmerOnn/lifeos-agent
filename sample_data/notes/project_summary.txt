@@ -1,0 +1,2 @@
+Project Summary
+LifeOS is an agentic daily planning assistant. It transforms emails, calendar events, documents, and notes into a practical daily plan. The MVP includes inbox triage, task extraction, document retrieval, suggested replies, and daily scheduling.

@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "lifeos-gmail": {
+      "command": "python",
+      "args": ["-m", "backend.app.mcp_servers.gmail_server"]
+    },
+    "lifeos-calendar": {
+      "command": "python",
+      "args": ["-m", "backend.app.mcp_servers.calendar_server"]
+    },
+    "lifeos-tasks": {
+      "command": "python",
+      "args": ["-m", "backend.app.mcp_servers.tasks_server"]
+    },
+    "lifeos-documents": {
+      "command": "python",
+      "args": ["-m", "backend.app.mcp_servers.documents_server"]
+    }
+  }
+}

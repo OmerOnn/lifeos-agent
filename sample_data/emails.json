@@ -1,0 +1,32 @@
+[
+  {
+    "sender": "daniel@example.com",
+    "subject": "Signed form before Friday",
+    "received_at": "2026-06-09T08:10:00",
+    "body": "Hi Omer, please send me the signed form before Friday's meeting. If possible, also attach the latest project summary. Thanks!"
+  },
+  {
+    "sender": "finance@example.com",
+    "subject": "Electricity bill payment reminder",
+    "received_at": "2026-06-09T09:00:00",
+    "body": "Your electricity bill is due tomorrow. Please review the invoice and pay it before it becomes overdue."
+  },
+  {
+    "sender": "maya@example.com",
+    "subject": "Tomorrow presentation prep",
+    "received_at": "2026-06-09T10:30:00",
+    "body": "Can you prepare the presentation outline before tomorrow morning? We should include the final architecture diagram and the task extraction demo."
+  },
+  {
+    "sender": "newsletter@productivity.io",
+    "subject": "Weekly productivity newsletter",
+    "received_at": "2026-06-09T11:00:00",
+    "body": "This week we share five productivity tips and a list of new AI tools. No action needed."
+  },
+  {
+    "sender": "alex@example.com",
+    "subject": "Project sync call",
+    "received_at": "2026-06-09T12:00:00",
+    "body": "Let's have a short sync today. Please review the current tasks before the call and confirm if 16:00 works."
+  }
+]
