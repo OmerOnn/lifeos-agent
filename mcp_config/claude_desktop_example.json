@@ -1,20 +1,26 @@
 {
+  "_comment": [
+    "LifeOS exposes one real MCP server over stdio (backend/app/mcp_servers/lifeos_server.py).",
+    "Copy this into Claude Desktop's claude_desktop_config.json, replacing the",
+    "absolute paths with your own. Install the SDK first:",
+    "  pip install -r requirements-mcp.txt",
+    "The server acts for exactly one user: LIFEOS_MCP_USER_ID. Look it up with",
+    "  curl localhost:8000/users/me",
+    "It holds READ-ONLY Gmail and Calendar scopes; nothing here can send mail",
+    "or modify a calendar."
+  ],
   "mcpServers": {
-    "lifeos-gmail": {
-      "command": "python",
-      "args": ["-m", "backend.app.mcp_servers.gmail_server"]
-    },
-    "lifeos-calendar": {
-      "command": "python",
-      "args": ["-m", "backend.app.mcp_servers.calendar_server"]
-    },
-    "lifeos-tasks": {
-      "command": "python",
-      "args": ["-m", "backend.app.mcp_servers.tasks_server"]
-    },
-    "lifeos-documents": {
-      "command": "python",
-      "args": ["-m", "backend.app.mcp_servers.documents_server"]
+    "lifeos": {
+      "command": "/absolute/path/to/lifeos-agent/.venv/bin/python",
+      "args": ["-m", "backend.app.mcp_servers.lifeos_server"],
+      "cwd": "/absolute/path/to/lifeos-agent",
+      "env": {
+        "LIFEOS_MCP_USER_ID": "local-user",
+        "LIFEOS_DATA_MODE": "demo",
+        "SQLITE_PATH": "/absolute/path/to/lifeos-agent/data/lifeos.db",
+        "CHROMA_PATH": "/absolute/path/to/lifeos-agent/data/chroma",
+        "USER_TIMEZONE": "Asia/Jerusalem"
+      }
     }
   }
 }

@@ -1,0 +1,46 @@
+[project]
+name = "lifeos-agent"
+version = "1.0.0"
+description = "Personal AI assistant over real Gmail and Google Calendar (read-only)."
+requires-python = ">=3.10"
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [".venv", "data", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "ARG", "RUF", "N"]
+ignore = [
+    "E501",    # line length is handled by black
+    "B008",    # FastAPI Depends() in defaults is the framework idiom
+    # The codebase uses typing.Dict/List/Optional throughout, matching the
+    # original style. Modernising is a separate, mechanical change.
+    "UP006",
+    "UP007",
+    "UP035",
+    "UP017",   # datetime.UTC needs 3.11; the project supports 3.10+
+    "RUF001",  # Hebrew strings legitimately contain non-ASCII lookalikes
+    "RUF002",
+    "RUF003",
+    "RUF012",  # regex/keyword tables are class-level constants by design
+    "SIM105",  # explicit try/except reads better than contextlib.suppress here
+    "SIM108",  # explicit if/else is often clearer than a ternary
+    "N818",    # error class names follow the LifeOSError/…Error convention
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Google API client methods are camelCase; the fakes must mirror them exactly.
+"tests/fakes.py" = ["N802", "N803", "N805", "A002", "ARG002"]
+"tests/*" = ["ARG001", "ARG002", "B011", "SIM117", "N803", "N802"]
+"backend/app/api/routers/*" = ["ARG001"]
+"backend/app/providers/*" = ["N803"]
+# conftest sets environment variables before importing anything from backend.
+"tests/conftest.py" = ["E402", "ARG001"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["backend", "frontend", "tests"]

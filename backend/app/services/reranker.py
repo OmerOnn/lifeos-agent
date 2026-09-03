@@ -18,7 +18,9 @@ class SimpleReRanker:
     demonstrates the right pipeline: retrieve broadly, then rerank more carefully.
     """
 
-    def rerank(self, query: str, candidates: list[dict[str, Any]], top_k: int = 5) -> list[dict[str, Any]]:
+    def rerank(
+        self, query: str, candidates: list[dict[str, Any]], top_k: int = 5
+    ) -> list[dict[str, Any]]:
         q = _tokens(query)
         q_terms = set(q.keys())
         reranked: list[dict[str, Any]] = []

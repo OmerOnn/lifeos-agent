@@ -1,3 +1,11 @@
-# Optional: install this only when you want to run the standalone MCP servers.
-# Recommended with Python 3.10+.
-mcp
+# Optional: the official Model Context Protocol SDK (v2 API: MCPServer / ClientSession).
+#
+# Needed only to:
+#   (a) run the real stdio MCP server in backend/app/mcp_servers/lifeos_server.py
+#       (e.g. from Claude Desktop), or
+#   (b) run the backend with LIFEOS_TOOL_MODE=mcp, so the tool hub talks to that
+#       server through a real MCP client session instead of calling Python directly.
+#
+# Requires Python 3.10+. The SDK pulls a newer starlette; requirements.txt pins a
+# FastAPI version that is compatible with it, so both can live in one venv.
+mcp>=2.1,<3

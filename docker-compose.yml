@@ -1,9 +1,110 @@
+# LifeOS: API + Streamlit + one scheduler.
+#
+#   cp .env.example .env   # then fill in Google + TOKEN_ENCRYPTION_KEY
+#   docker compose up --build
+#
+# Note: the OAuth redirect URI must point at the API as the BROWSER sees it,
+# i.e. http://localhost:8000/auth/google/callback for this compose file.
+
 services:
-  lifeos-api:
+  api:
     build: .
+    container_name: lifeos-api
     ports:
       - "8000:8000"
-    env_file:
-      - .env
+    env_file: [.env]
+    environment:
+      # The scheduler runs in its own service below; a SQLite lock would stop a
+      # duplicate anyway, but keeping it off here makes the intent explicit.
+      ENABLE_SCHEDULER: "false"
+      SQLITE_PATH: /app/data/lifeos.db
+      CHROMA_PATH: /app/data/chroma
+      CORS_ALLOW_ORIGINS: http://localhost:8501
     volumes:
-      - ./data:/app/data
+      - lifeos-data:/app/data
+    restart: unless-stopped
+
+  scheduler:
+    build: .
+    container_name: lifeos-scheduler
+    command: ["python", "-m", "backend.app.services.scheduler_runner"]
+    env_file: [.env]
+    environment:
+      ENABLE_SCHEDULER: "true"
+      SQLITE_PATH: /app/data/lifeos.db
+      CHROMA_PATH: /app/data/chroma
+    volumes:
+      - lifeos-data:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: .
+    container_name: lifeos-frontend
+    command: ["streamlit", "run", "frontend/streamlit_app.py",
+              "--server.port", "8501", "--server.address", "0.0.0.0"]
+    ports:
+      - "8501:8501"
+    environment:
+      # Server-side calls go container-to-container; the "Connect Google" link
+      # is opened by the browser, so it must be reachable from the host too.
+      LIFEOS_API_URL: http://localhost:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Optional: the LifeOS HTTP tool bridge (NOT MCP). Enable with:
+  #   docker compose --profile http-tools up
+  gmail-tools:
+    build: .
+    profiles: ["http-tools"]
+    command: ["uvicorn", "backend.app.http_tool_servers.gmail_server:app",
+              "--host", "0.0.0.0", "--port", "8101"]
+    env_file: [.env]
+    environment:
+      SQLITE_PATH: /app/data/lifeos.db
+      CHROMA_PATH: /app/data/chroma
+    volumes: [lifeos-data:/app/data]
+    ports: ["8101:8101"]
+
+  calendar-tools:
+    build: .
+    profiles: ["http-tools"]
+    command: ["uvicorn", "backend.app.http_tool_servers.calendar_server:app",
+              "--host", "0.0.0.0", "--port", "8102"]
+    env_file: [.env]
+    environment:
+      SQLITE_PATH: /app/data/lifeos.db
+      CHROMA_PATH: /app/data/chroma
+    volumes: [lifeos-data:/app/data]
+    ports: ["8102:8102"]
+
+  tasks-tools:
+    build: .
+    profiles: ["http-tools"]
+    command: ["uvicorn", "backend.app.http_tool_servers.tasks_server:app",
+              "--host", "0.0.0.0", "--port", "8103"]
+    env_file: [.env]
+    environment:
+      SQLITE_PATH: /app/data/lifeos.db
+      CHROMA_PATH: /app/data/chroma
+    volumes: [lifeos-data:/app/data]
+    ports: ["8103:8103"]
+
+  documents-tools:
+    build: .
+    profiles: ["http-tools"]
+    command: ["uvicorn", "backend.app.http_tool_servers.documents_server:app",
+              "--host", "0.0.0.0", "--port", "8104"]
+    env_file: [.env]
+    environment:
+      SQLITE_PATH: /app/data/lifeos.db
+      CHROMA_PATH: /app/data/chroma
+    volumes: [lifeos-data:/app/data]
+    ports: ["8104:8104"]
+
+volumes:
+  lifeos-data:

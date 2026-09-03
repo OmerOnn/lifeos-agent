@@ -1,108 +1,175 @@
+"""LifeOS FastAPI application.
+
+Channel-independent by design: this module exposes HTTP, but every behaviour
+lives in a service (`ChatService`, `DailyBriefWorkflow`, `SyncService`) that
+knows nothing about HTTP. A future WhatsApp webhook would be one more router
+calling the same services. No WhatsApp integration exists in this repository.
+"""
+
 from __future__ import annotations
 
-from pathlib import Path
-from fastapi import FastAPI, UploadFile, File
-from fastapi.middleware.cors import CORSMiddleware
-from backend.app.agents.graph import LifeOSAgentGraph
-from backend.app.core.database import init_db
-from backend.app.core.config import get_settings
-from backend.app.models.schemas import AskRequest, AskResponse, DailyBrief, IngestRequest
-from backend.app.services.ingestion import IngestionService
-from backend.app.services.sql_store import SQLStore
-from backend.app.services.vector_store import VectorStore
+from contextlib import asynccontextmanager
+from typing import Any, Dict
 
-app = FastAPI(title="LifeOS Agent API", version="0.2.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from backend.app.agents.graph import LifeOSAgentGraph
+from backend.app.api.deps import current_user_id
+from backend.app.api.routers import auth as auth_router
+from backend.app.api.routers import brief as brief_router
+from backend.app.api.routers import chat as chat_router
+from backend.app.api.routers import proposals as proposals_router
+from backend.app.api.routers import sync as sync_router
+from backend.app.api.routers import system as system_router
+from backend.app.api.routers import tasks as tasks_router
+from backend.app.core.config import get_settings
+from backend.app.core.database import init_db
+from backend.app.core.errors import LifeOSError, RateLimitedError
+from backend.app.core.logging import configure_logging, get_logger
+from backend.app.core.security import InMemoryRateLimiter
+from backend.app.models.schemas import AskRequest, AskResponse
+
+settings = get_settings()
+configure_logging(settings.log_level)
+logger = get_logger(__name__)
+
+rate_limiter = InMemoryRateLimiter(settings.rate_limit_per_minute)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    version = init_db()
+    logger.info("database ready", extra={"schema_version": version})
+    if settings.enable_scheduler:
+        from backend.app.services.scheduler import get_scheduler
+
+        status = get_scheduler().start()
+        logger.info(
+            "scheduler startup", extra={"running": status["running"], "reason": status["reason"]}
+        )
+    yield
+    if settings.enable_scheduler:
+        from backend.app.services.scheduler import get_scheduler
+
+        get_scheduler().shutdown()
+    from backend.app.tools.mcp_client import shutdown_mcp_clients
+
+    shutdown_mcp_clients()
+
+
+app = FastAPI(
+    title="LifeOS Agent API",
+    version="1.0.0",
+    description=(
+        "Personal AI assistant over real Gmail and Google Calendar (read-only), with "
+        "privacy-filtered LLM paths, tool tracing and human approval for actions."
+    ),
+    lifespan=lifespan,
 )
 
-init_db()
+# Strict CORS: an explicit origin list, never "*" together with credentials.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-LifeOS-Session"],
+    max_age=600,
+)
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    settings = get_settings()
-    return {"status": "ok", "service": "lifeos-agent", "mcp_mode": settings.mcp_mode}
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    """Per-process limiter. Documented hook for a shared limiter in production."""
+    if settings.rate_limit_enabled and request.url.path not in {
+        "/health",
+        "/docs",
+        "/openapi.json",
+    }:
+        client = request.client.host if request.client else "unknown"
+        session = request.headers.get("X-LifeOS-Session") or request.cookies.get(
+            settings.session_cookie_name, ""
+        )
+        try:
+            rate_limiter.check(f"{client}:{session[:16]}")
+        except RateLimitedError as error:
+            return JSONResponse(status_code=error.http_status, content=error.to_dict())
+    return await call_next(request)
 
 
-@app.get("/mcp/status")
-def mcp_status() -> dict[str, object]:
-    settings = get_settings()
-    return {
-        "mode": settings.mcp_mode,
-        "servers": {
-            "gmail": settings.mcp_gmail_url,
-            "calendar": settings.mcp_calendar_url,
-            "tasks": settings.mcp_tasks_url,
-            "documents": settings.mcp_documents_url,
+# ------------------------------------------------------------ error handling
+@app.exception_handler(LifeOSError)
+async def lifeos_error_handler(_request: Request, exc: LifeOSError) -> JSONResponse:
+    """Typed, safe errors. Messages are written to be shown to a user."""
+    return JSONResponse(status_code=exc.http_status, content=exc.to_dict())
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "validation_error",
+                "message": "The request body or query parameters are invalid.",
+                "details": {
+                    "fields": [
+                        {"loc": [str(part) for part in err.get("loc", [])], "msg": err.get("msg")}
+                        for err in exc.errors()[:10]
+                    ]
+                },
+            }
         },
-        "privacy": {
-            "planner_use_summaries_only": settings.planner_use_summaries_only,
-            "privacy_max_email_chars": settings.privacy_max_email_chars,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {"code": f"http_{exc.status_code}", "message": str(exc.detail), "details": {}}
         },
-    }
+    )
 
 
-@app.post("/ingest")
-def ingest(payload: IngestRequest) -> dict[str, int]:
-    service = IngestionService()
-    counts = {"emails": 0, "calendar_events": 0, "notes": 0}
-    for email in payload.emails:
-        service.ingest_email(email)
-        counts["emails"] += 1
-    for event in payload.calendar_events:
-        service.ingest_calendar_event(event)
-        counts["calendar_events"] += 1
-    for index, note in enumerate(payload.notes):
-        service.ingest_document_text(f"note_{index}.txt", note, source_type="note")
-        counts["notes"] += 1
-    return counts
+@app.exception_handler(Exception)
+async def unhandled_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """Never leak a traceback or internal detail to a client."""
+    logger.exception("unhandled error", extra={"type": exc.__class__.__name__})
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "code": "internal_error",
+                "message": "Something went wrong. Check the server logs.",
+                "details": {},
+            }
+        },
+    )
 
 
-@app.post("/ingest/sample")
-def ingest_sample(reset: bool = True) -> dict[str, object]:
-    if reset:
-        SQLStore().reset_demo_data()
-        VectorStore().reset()
-    counts = IngestionService().ingest_sample_folder(Path("sample_data"))
-    return {"message": "sample data ingested", "counts": counts}
+# ------------------------------------------------------------------- routers
+app.include_router(system_router.router)
+app.include_router(auth_router.router)
+app.include_router(chat_router.router)
+app.include_router(brief_router.router)
+app.include_router(tasks_router.router)
+app.include_router(proposals_router.router)
+app.include_router(sync_router.router)
 
 
-@app.post("/upload/document")
-async def upload_document(file: UploadFile = File(...)) -> dict[str, object]:
-    raw = await file.read()
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1", errors="ignore")
-    ids = IngestionService().ingest_document_text(file.filename or "uploaded.txt", text, source_type="uploaded_document")
-    return {"file_name": file.filename, "chunks": len(ids)}
+# ---------------------------------------------------------------- legacy ask
+@app.post("/ask", response_model=AskResponse, tags=["chat"])
+def ask(payload: AskRequest, user_id: str = Depends(current_user_id)) -> Dict[str, Any]:
+    """One-shot question. Kept for compatibility; /chat is the real interface.
 
-
-@app.post("/ask", response_model=AskResponse)
-def ask(payload: AskRequest) -> dict[str, object]:
-    return LifeOSAgentGraph().ask(payload.question, payload.top_k)
-
-
-@app.post("/brief", response_model=DailyBrief)
-def daily_brief() -> dict[str, object]:
-    return LifeOSAgentGraph().generate_daily_brief()
-
-
-@app.post("/sync/today")
-def sync_today(reset: bool = True) -> dict[str, object]:
-    return LifeOSAgentGraph().sync_today_context(reset=reset)
-
-
-@app.post("/brief/agentic", response_model=DailyBrief)
-def agentic_daily_brief() -> dict[str, object]:
-    return LifeOSAgentGraph().generate_agentic_daily_brief()
-
-
-@app.get("/tasks")
-def list_tasks() -> list[dict[str, object]]:
-    return SQLStore().list_tasks(limit=50)
+    Unlike v0.2, this now goes through the same supervisor routing and the same
+    privacy sanitisation as /chat - it no longer hands raw retrieved text to
+    the LLM.
+    """
+    return LifeOSAgentGraph(user_id).ask(payload.question, payload.top_k)
